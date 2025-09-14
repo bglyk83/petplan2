@@ -1,0 +1,793 @@
+# 펫 플랜 북 - API 명세서 및 프론트엔드 연동 가이드
+
+## 1. API 기본 정보
+
+### 1.1 기본 URL
+- **개발 환경**: `http://localhost:3000/api`
+- **프로덕션 환경**: `https://api.petplanbook.com/api`
+
+### 1.2 인증 방식
+- **JWT Bearer Token** 사용
+- 헤더: `Authorization: Bearer <token>`
+
+### 1.3 응답 형식
+```javascript
+// 성공 응답
+{
+  "success": true,
+  "message": "성공 메시지",
+  "data": { /* 응답 데이터 */ }
+}
+
+// 에러 응답
+{
+  "success": false,
+  "message": "에러 메시지",
+  "errors": [ /* 상세 에러 정보 */ ]
+}
+```
+
+## 2. 인증 API
+
+### 2.1 회원가입
+```javascript
+// POST /api/auth/register
+const registerData = {
+  email: "user@example.com",
+  password: "password123",
+  passwordConfirm: "password123",
+  nickname: "펫러버",
+  region: "서울특별시",
+  pets: [
+    {
+      type: "강아지",
+      name: "멍멍이",
+      breed: "골든리트리버",
+      age: 3
+    }
+  ],
+  profileImage: "base64_image_data" // 선택사항
+};
+
+// 프론트엔드 연동 코드
+async function registerUser(userData) {
+  try {
+    const response = await fetch('/api/auth/register', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(userData)
+    });
+    
+    const result = await response.json();
+    
+    if (result.success) {
+      // 토큰 저장
+      localStorage.setItem('authToken', result.data.token);
+      localStorage.setItem('user', JSON.stringify(result.data.user));
+      
+      // 로그인 상태 업데이트
+      updateLoginStatus(result.data.user);
+      
+      return result;
+    } else {
+      throw new Error(result.message);
+    }
+  } catch (error) {
+    console.error('회원가입 실패:', error);
+    throw error;
+  }
+}
+```
+
+### 2.2 로그인
+```javascript
+// POST /api/auth/login
+const loginData = {
+  email: "user@example.com",
+  password: "password123"
+};
+
+// 프론트엔드 연동 코드
+async function loginUser(credentials) {
+  try {
+    const response = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(credentials)
+    });
+    
+    const result = await response.json();
+    
+    if (result.success) {
+      // 토큰 저장
+      localStorage.setItem('authToken', result.data.token);
+      localStorage.setItem('user', JSON.stringify(result.data.user));
+      
+      // 로그인 상태 업데이트
+      updateLoginStatus(result.data.user);
+      
+      return result;
+    } else {
+      throw new Error(result.message);
+    }
+  } catch (error) {
+    console.error('로그인 실패:', error);
+    throw error;
+  }
+}
+```
+
+## 3. 장소 API
+
+### 3.1 핫 플레이스 조회 (메인 페이지용)
+```javascript
+// GET /api/places/hot?category=맛집&limit=10
+
+// 프론트엔드 연동 코드
+async function getHotPlaces(category = '맛집', limit = 10) {
+  try {
+    const response = await fetch(`/api/places/hot?category=${category}&limit=${limit}`);
+    const result = await response.json();
+    
+    if (result.success) {
+      return result.data.places;
+    } else {
+      throw new Error(result.message);
+    }
+  } catch (error) {
+    console.error('핫 플레이스 조회 실패:', error);
+    return [];
+  }
+}
+
+// 메인 페이지에서 사용
+document.addEventListener('DOMContentLoaded', async () => {
+  // 맛집 탭
+  const restaurantPlaces = await getHotPlaces('맛집', 10);
+  renderHotPlaces('tabs-panel1', restaurantPlaces);
+  
+  // 놀거리 탭
+  const activityPlaces = await getHotPlaces('관광지', 10);
+  renderHotPlaces('tabs-panel2', activityPlaces);
+  
+  // 숙소 탭
+  const accommodationPlaces = await getHotPlaces('숙소', 10);
+  renderHotPlaces('tabs-panel3', accommodationPlaces);
+});
+
+function renderHotPlaces(panelId, places) {
+  const panel = document.getElementById(panelId);
+  const swiperWrapper = panel.querySelector('.swiper-wrapper');
+  
+  swiperWrapper.innerHTML = places.map(place => `
+    <div class="swiper-slide">
+      <a href="/html/PL/PLC0201D.html?id=${place.id}" class="place-unit">
+        <figure class="img-box">
+          <img src="${place.images[0]?.url || '/assets/imgs/temp/temp-place1.jpg'}" alt="${place.name}">
+        </figure>
+        <div class="txt-box">
+          <p class="name">${place.name}</p>
+          <p class="sub-txt">${place.address}</p>
+        </div>
+        <ul class="tags">
+          ${place.tags.map(tag => `<li>#${tag}</li>`).join('')}
+        </ul>
+      </a>
+    </div>
+  `).join('');
+}
+```
+
+### 3.2 장소 검색 (장소찾기 페이지용)
+```javascript
+// GET /api/places/search?category=맛집&region=경기도&keyword=애견&page=1&limit=20&sort=latest
+
+// 프론트엔드 연동 코드
+class PlaceSearch {
+  constructor() {
+    this.currentFilters = {
+      category: '맛집',
+      region: '',
+      keyword: '',
+      page: 1,
+      limit: 20,
+      sort: 'latest'
+    };
+  }
+
+  async search() {
+    try {
+      const params = new URLSearchParams(this.currentFilters);
+      const response = await fetch(`/api/places/search?${params}`);
+      const result = await response.json();
+      
+      if (result.success) {
+        this.renderResults(result.data.places);
+        this.renderPagination(result.data.pagination);
+        this.updateTotalCount(result.data.pagination.totalCount);
+      } else {
+        throw new Error(result.message);
+      }
+    } catch (error) {
+      console.error('장소 검색 실패:', error);
+      this.showError('검색 중 오류가 발생했습니다.');
+    }
+  }
+
+  renderResults(places) {
+    const listContainer = document.querySelector('.location-list .list');
+    
+    listContainer.innerHTML = places.map((place, index) => `
+      <li class="item">
+        <label for="checkbox${index + 1}" class="hide">즐겨찾기</label>
+        <input type="checkbox" id="checkbox${index + 1}" name="favor" class="favor-check" 
+               ${this.isFavorite(place.id) ? 'checked' : ''} 
+               onchange="toggleFavorite('${place.id}')">
+        <a href="/html/PL/PLC0201D.html?id=${place.id}" class="link">
+          <figure class="img-box">
+            <img src="${place.images[0]?.url || '/assets/imgs/temp/temp-place1.jpg'}" alt="${place.name}">
+          </figure>
+          <div class="info-box">
+            <h4 class="title">${place.name}</h4>
+            <div class="address">${place.address}</div>
+            <div class="flags">
+              ${place.tags.map(tag => `<span class="flag">${tag}</span>`).join('')}
+            </div>
+          </div>
+        </a>
+      </li>
+    `).join('');
+  }
+
+  updateFilters(filters) {
+    this.currentFilters = { ...this.currentFilters, ...filters, page: 1 };
+    this.search();
+  }
+}
+
+// 검색 이벤트 바인딩
+document.addEventListener('DOMContentLoaded', () => {
+  const placeSearch = new PlaceSearch();
+  
+  // 검색 버튼 클릭
+  document.querySelector('.search-btn').addEventListener('click', () => {
+    const keyword = document.querySelector('#search01').value;
+    placeSearch.updateFilters({ keyword });
+  });
+  
+  // 카테고리 변경
+  document.querySelectorAll('.select-val').forEach(select => {
+    select.addEventListener('change', (e) => {
+      const field = e.target.closest('.unit').querySelector('.title').textContent;
+      if (field === '카테고리') {
+        placeSearch.updateFilters({ category: e.target.value });
+      } else if (field === '지역') {
+        placeSearch.updateFilters({ region: e.target.value });
+      }
+    });
+  });
+});
+```
+
+### 3.3 즐겨찾기 토글
+```javascript
+// POST /api/places/:id/favorite
+
+async function toggleFavorite(placeId) {
+  try {
+    const token = localStorage.getItem('authToken');
+    if (!token) {
+      alert('로그인이 필요합니다.');
+      return;
+    }
+
+    const response = await fetch(`/api/places/${placeId}/favorite`, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${token}`,
+        'Content-Type': 'application/json'
+      }
+    });
+    
+    const result = await response.json();
+    
+    if (result.success) {
+      // UI 업데이트
+      const checkbox = document.querySelector(`input[onchange*="${placeId}"]`);
+      checkbox.checked = result.data.isFavorite;
+      
+      // 로컬 스토리지 업데이트
+      updateLocalFavorites(placeId, result.data.isFavorite);
+    } else {
+      throw new Error(result.message);
+    }
+  } catch (error) {
+    console.error('즐겨찾기 토글 실패:', error);
+  }
+}
+
+function updateLocalFavorites(placeId, isFavorite) {
+  let favorites = JSON.parse(localStorage.getItem('favorites') || '[]');
+  
+  if (isFavorite) {
+    if (!favorites.includes(placeId)) {
+      favorites.push(placeId);
+    }
+  } else {
+    favorites = favorites.filter(id => id !== placeId);
+  }
+  
+  localStorage.setItem('favorites', JSON.stringify(favorites));
+}
+```
+
+## 4. 루트 API
+
+### 4.1 루트 저장 (루트꾸미기)
+```javascript
+// POST /api/routes
+
+class RouteManager {
+  constructor() {
+    this.currentRoute = {
+      name: '',
+      description: '',
+      startDate: '',
+      days: [],
+      region: '',
+      tags: [],
+      isPublic: false
+    };
+  }
+
+  async saveRoute() {
+    try {
+      const token = localStorage.getItem('authToken');
+      if (!token) {
+        alert('로그인이 필요합니다.');
+        return;
+      }
+
+      // 현재 폼 데이터 수집
+      this.collectFormData();
+      
+      const response = await fetch('/api/routes', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(this.currentRoute)
+      });
+      
+      const result = await response.json();
+      
+      if (result.success) {
+        alert('루트가 저장되었습니다.');
+        this.showShareCode(result.data.route.shareCode);
+      } else {
+        throw new Error(result.message);
+      }
+    } catch (error) {
+      console.error('루트 저장 실패:', error);
+      alert('루트 저장에 실패했습니다.');
+    }
+  }
+
+  collectFormData() {
+    // 플랜명
+    this.currentRoute.name = document.querySelector('#search01').value;
+    
+    // 시작일
+    this.currentRoute.startDate = this.getStartDate();
+    
+    // 일정 데이터
+    this.currentRoute.days = this.collectDaysData();
+    
+    // 지역 (첫 번째 장소의 지역으로 설정)
+    if (this.currentRoute.days.length > 0 && this.currentRoute.days[0].places.length > 0) {
+      this.currentRoute.region = this.currentRoute.days[0].places[0].region;
+    }
+  }
+
+  collectDaysData() {
+    const days = [];
+    const dayButtons = document.querySelectorAll('.days-button');
+    
+    dayButtons.forEach((dayButton, index) => {
+      const dayNumber = index + 1;
+      const date = dayButton.querySelector('.date').textContent;
+      
+      // 해당 날짜의 장소들 수집 (실제 구현에서는 지도에서 드래그한 장소들)
+      const places = this.getPlacesForDay(dayNumber);
+      
+      days.push({
+        dayNumber,
+        date,
+        places
+      });
+    });
+    
+    return days;
+  }
+}
+
+// 저장 버튼 이벤트
+document.addEventListener('DOMContentLoaded', () => {
+  const routeManager = new RouteManager();
+  
+  document.querySelector('.icon-button.-download').addEventListener('click', () => {
+    routeManager.saveRoute();
+  });
+});
+```
+
+### 4.2 사용자 루트 목록 (마이루트)
+```javascript
+// GET /api/routes/user?page=1&limit=10
+
+async function loadUserRoutes(page = 1) {
+  try {
+    const token = localStorage.getItem('authToken');
+    if (!token) {
+      alert('로그인이 필요합니다.');
+      return;
+    }
+
+    const response = await fetch(`/api/routes/user?page=${page}&limit=10`, {
+      headers: {
+        'Authorization': `Bearer ${token}`
+      }
+    });
+    
+    const result = await response.json();
+    
+    if (result.success) {
+      renderUserRoutes(result.data.routes);
+      renderPagination(result.data.pagination);
+    } else {
+      throw new Error(result.message);
+    }
+  } catch (error) {
+    console.error('루트 목록 조회 실패:', error);
+  }
+}
+
+function renderUserRoutes(routes) {
+  const listContainer = document.querySelector('#tabs-panel2 .location-list .list');
+  
+  listContainer.innerHTML = routes.map(route => `
+    <li class="item">
+      <a href="/html/RO/ROT0301D.html?id=${route.id}" class="link">
+        <figure class="img-box">
+          <img src="${route.thumbnail || '/assets/imgs/temp/temp-plans01.png'}" alt="${route.name}">
+        </figure>
+        <div class="info-box">
+          <h4 class="title">${route.name}</h4>
+          <div class="address">${route.region}</div>
+          <div class="flags">
+            ${route.tags.map(tag => `<span class="flag">${tag}</span>`).join('')}
+          </div>
+          <div class="meta">
+            <span class="likes">${route.likes.length}</span>
+            <span class="views">${route.viewCount}</span>
+          </div>
+        </div>
+      </a>
+    </li>
+  `).join('');
+}
+```
+
+## 5. 축제 API
+
+### 5.1 현재 축제 조회 (메인 페이지용)
+```javascript
+// GET /api/festivals/current?limit=10
+
+async function loadCurrentFestivals() {
+  try {
+    const response = await fetch('/api/festivals/current?limit=10');
+    const result = await response.json();
+    
+    if (result.success) {
+      renderFestivals(result.data.festivals);
+    } else {
+      throw new Error(result.message);
+    }
+  } catch (error) {
+    console.error('축제 정보 조회 실패:', error);
+  }
+}
+
+function renderFestivals(festivals) {
+  const swiperWrapper = document.querySelector('.festival-swiper .swiper-wrapper');
+  
+  swiperWrapper.innerHTML = festivals.map(festival => `
+    <div class="swiper-slide">
+      <a href="/html/FE/FE0101D.html?id=${festival.id}" class="place-unit">
+        <figure class="img-box">
+          <img src="${festival.images[0]?.url || '/assets/imgs/temp/temp-festival1.jpg'}" alt="${festival.name}">
+        </figure>
+        <div class="txt-box">
+          <p class="name">${festival.name}</p>
+          <p class="sub-txt">${formatDateRange(festival.startDate, festival.endDate)}</p>
+          <p class="add-txt">${festival.address}</p>
+        </div>
+      </a>
+    </div>
+  `).join('');
+}
+
+function formatDateRange(startDate, endDate) {
+  const start = new Date(startDate).toLocaleDateString('ko-KR');
+  const end = new Date(endDate).toLocaleDateString('ko-KR');
+  return `${start} ~ ${end}`;
+}
+```
+
+## 6. 테마별 장소 API
+
+### 6.1 테마별 장소 조회 (메인 페이지용)
+```javascript
+// GET /api/places/themes?theme=자연&limit=8
+
+async function loadThemePlaces() {
+  const themes = ['자연', '휴양', '역사', '체험', '액티비티', '맛집'];
+  
+  for (const theme of themes) {
+    try {
+      const response = await fetch(`/api/places/themes?theme=${theme}&limit=8`);
+      const result = await response.json();
+      
+      if (result.success) {
+        renderThemePlace(theme, result.data.places[0]); // 첫 번째 장소만 사용
+      }
+    } catch (error) {
+      console.error(`${theme} 테마 장소 조회 실패:`, error);
+    }
+  }
+}
+
+function renderThemePlace(theme, place) {
+  const categoryUnit = document.querySelector(`.category-unit:has(.txt:contains("${theme}"))`);
+  if (categoryUnit && place) {
+    const imgBox = categoryUnit.querySelector('.img-box img');
+    imgBox.src = place.images[0]?.url || imgBox.src;
+    imgBox.alt = place.name;
+  }
+}
+```
+
+## 7. 추천 플랜 API
+
+### 7.1 추천 플랜 조회 (메인 페이지용)
+```javascript
+// GET /api/routes/recommended?limit=3
+
+async function loadRecommendedPlans() {
+  try {
+    const response = await fetch('/api/routes/recommended?limit=3');
+    const result = await response.json();
+    
+    if (result.success) {
+      renderRecommendedPlans(result.data.routes);
+    } else {
+      throw new Error(result.message);
+    }
+  } catch (error) {
+    console.error('추천 플랜 조회 실패:', error);
+  }
+}
+
+function renderRecommendedPlans(routes) {
+  const plansContainer = document.querySelector('.plans');
+  
+  plansContainer.innerHTML = routes.map(route => `
+    <li class="item">
+      <div class="img-box">
+        <div class="flags">
+          ${route.tags.map(tag => `<span class="flag">${tag}</span>`).join('')}
+        </div>
+        <img src="${route.thumbnail || '/assets/imgs/temp/temp-plans01.png'}" alt="${route.name}">
+      </div>
+      <span class="add">${route.region}</span>
+      <strong class="title">${route.name}</strong>
+      <p class="txt">${route.description}</p>
+      <div class="view-count">
+        <span class="like">${route.likes.length}</span>
+        <span class="view">${route.viewCount}</span>
+      </div>
+    </li>
+  `).join('');
+}
+```
+
+## 8. 공통 유틸리티 함수
+
+### 8.1 API 클라이언트
+```javascript
+class ApiClient {
+  constructor(baseURL = '/api') {
+    this.baseURL = baseURL;
+  }
+
+  async request(endpoint, options = {}) {
+    const url = `${this.baseURL}${endpoint}`;
+    const token = localStorage.getItem('authToken');
+    
+    const defaultOptions = {
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token && { 'Authorization': `Bearer ${token}` })
+      }
+    };
+
+    const requestOptions = {
+      ...defaultOptions,
+      ...options,
+      headers: {
+        ...defaultOptions.headers,
+        ...options.headers
+      }
+    };
+
+    try {
+      const response = await fetch(url, requestOptions);
+      const result = await response.json();
+      
+      if (!response.ok) {
+        throw new Error(result.message || 'API 요청 실패');
+      }
+      
+      return result;
+    } catch (error) {
+      console.error('API request failed:', error);
+      throw error;
+    }
+  }
+
+  async get(endpoint, params = {}) {
+    const queryString = new URLSearchParams(params).toString();
+    const url = queryString ? `${endpoint}?${queryString}` : endpoint;
+    return this.request(url);
+  }
+
+  async post(endpoint, data) {
+    return this.request(endpoint, {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  }
+
+  async put(endpoint, data) {
+    return this.request(endpoint, {
+      method: 'PUT',
+      body: JSON.stringify(data)
+    });
+  }
+
+  async delete(endpoint) {
+    return this.request(endpoint, {
+      method: 'DELETE'
+    });
+  }
+}
+
+// 전역 API 클라이언트 인스턴스
+const api = new ApiClient();
+```
+
+### 8.2 로그인 상태 관리
+```javascript
+function updateLoginStatus(user) {
+  // 로그인 버튼 숨기기
+  document.querySelector('.btn-login').style.display = 'none';
+  
+  // 프로필 표시
+  const profile = document.querySelector('.profile');
+  profile.style.display = 'block';
+  profile.querySelector('img').src = user.profileImage || '/assets/imgs/temp/temp-People0.jpg';
+  
+  // 로그아웃 버튼 표시
+  document.querySelector('.btn-logout').classList.remove('none');
+}
+
+function logout() {
+  localStorage.removeItem('authToken');
+  localStorage.removeItem('user');
+  
+  // UI 초기화
+  document.querySelector('.btn-login').style.display = 'block';
+  document.querySelector('.profile').style.display = 'none';
+  document.querySelector('.btn-logout').classList.add('none');
+  
+  // 페이지 새로고침
+  location.reload();
+}
+
+// 페이지 로드 시 로그인 상태 확인
+document.addEventListener('DOMContentLoaded', () => {
+  const user = JSON.parse(localStorage.getItem('user') || 'null');
+  if (user) {
+    updateLoginStatus(user);
+  }
+});
+```
+
+## 9. 에러 처리
+
+### 9.1 전역 에러 핸들러
+```javascript
+function handleApiError(error) {
+  console.error('API Error:', error);
+  
+  if (error.message.includes('401') || error.message.includes('인증')) {
+    alert('로그인이 필요합니다.');
+    // 로그인 모달 열기
+    openLoginModal();
+  } else if (error.message.includes('403')) {
+    alert('접근 권한이 없습니다.');
+  } else if (error.message.includes('404')) {
+    alert('요청한 리소스를 찾을 수 없습니다.');
+  } else {
+    alert('오류가 발생했습니다. 잠시 후 다시 시도해주세요.');
+  }
+}
+
+// API 호출 시 에러 처리
+async function safeApiCall(apiFunction) {
+  try {
+    return await apiFunction();
+  } catch (error) {
+    handleApiError(error);
+    throw error;
+  }
+}
+```
+
+## 10. 필요한 API 키
+
+### 10.1 카카오맵 API
+```javascript
+// .env 파일에 추가
+KAKAO_MAP_API_KEY=your_kakao_map_api_key_here
+
+// 사용법
+const KAKAO_MAP_API_KEY = process.env.KAKAO_MAP_API_KEY;
+
+// 주소를 좌표로 변환
+async function getCoordinates(address) {
+  const response = await fetch(`https://dapi.kakao.com/v2/local/search/address.json?query=${encodeURIComponent(address)}`, {
+    headers: {
+      'Authorization': `KakaoAK ${KAKAO_MAP_API_KEY}`
+    }
+  });
+  return response.json();
+}
+```
+
+### 10.2 이메일 서비스
+```javascript
+// .env 파일에 추가
+EMAIL_USER=your_email@gmail.com
+EMAIL_PASSWORD=your_app_password
+
+// 비밀번호 재설정 이메일 발송
+async function sendPasswordResetEmail(email) {
+  const response = await fetch('/api/auth/forgot-password', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({ email })
+  });
+  return response.json();
+}
+```
+
+이 API 명세서는 현재 프론트엔드의 모든 기능과 완벽하게 매칭되도록 설계되었습니다. 각 API는 프론트엔드에서 실제로 사용하는 데이터 구조와 정확히 일치하며, 필요한 모든 기능을 포함하고 있습니다.

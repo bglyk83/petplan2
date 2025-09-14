@@ -1,0 +1,833 @@
+# 펫 플랜 북 - 구현 가이드 및 필요 API 키
+
+## 1. 프로젝트 초기 설정
+
+### 1.1 백엔드 프로젝트 생성
+```bash
+# 백엔드 디렉토리 생성
+mkdir backend
+cd backend
+
+# package.json 초기화
+npm init -y
+
+# 필수 패키지 설치
+npm install express mongoose bcryptjs jsonwebtoken multer cors dotenv joi express-validator nodemailer helmet express-rate-limit compression morgan
+
+# 개발 의존성 설치
+npm install --save-dev nodemon jest supertest
+
+# 프로젝트 구조 생성
+mkdir -p src/{controllers,models,routes,middleware,services,utils,config}
+mkdir -p uploads/{profiles,places,routes}
+mkdir tests docs
+```
+
+### 1.2 환경 변수 설정
+```bash
+# .env 파일 생성
+touch .env
+```
+
+```env
+# 서버 설정
+PORT=3000
+NODE_ENV=development
+
+# 데이터베이스
+MONGODB_URI=mongodb://localhost:27017/petplanbook
+MONGODB_TEST_URI=mongodb://localhost:27017/petplanbook_test
+
+# JWT
+JWT_SECRET=your_super_secret_jwt_key_here_make_it_very_long_and_secure
+JWT_EXPIRES_IN=7d
+JWT_REFRESH_EXPIRES_IN=30d
+
+# 이메일 (Gmail 사용 시)
+EMAIL_USER=your_email@gmail.com
+EMAIL_PASSWORD=your_app_password
+
+# 카카오맵 API
+KAKAO_MAP_API_KEY=your_kakao_map_api_key
+
+# 파일 업로드
+UPLOAD_PATH=./uploads
+MAX_FILE_SIZE=5242880
+
+# CORS
+FRONTEND_URL=http://localhost:8080
+
+# 로깅
+LOG_LEVEL=info
+```
+
+## 2. 필요한 API 키 및 서비스
+
+### 2.1 카카오맵 API 키
+**용도**: 주소를 좌표로 변환, 지도 표시
+**신청 방법**:
+1. [카카오 개발자 센터](https://developers.kakao.com/) 접속
+2. 애플리케이션 등록
+3. 플랫폼 설정 (웹 도메인 추가)
+4. JavaScript 키 복사
+
+**사용 예시**:
+```javascript
+// 주소 검색
+const searchAddress = async (address) => {
+  const response = await fetch(`https://dapi.kakao.com/v2/local/search/address.json?query=${encodeURIComponent(address)}`, {
+    headers: {
+      'Authorization': `KakaoAK ${process.env.KAKAO_MAP_API_KEY}`
+    }
+  });
+  return response.json();
+};
+
+// 장소 검색
+const searchPlaces = async (keyword) => {
+  const response = await fetch(`https://dapi.kakao.com/v2/local/search/keyword.json?query=${encodeURIComponent(keyword)}`, {
+    headers: {
+      'Authorization': `KakaoAK ${process.env.KAKAO_MAP_API_KEY}`
+    }
+  });
+  return response.json();
+};
+```
+
+### 2.2 Gmail SMTP 설정
+**용도**: 비밀번호 재설정, 이메일 인증
+**설정 방법**:
+1. Gmail 계정에서 2단계 인증 활성화
+2. 앱 비밀번호 생성
+3. 생성된 앱 비밀번호를 EMAIL_PASSWORD로 사용
+
+**사용 예시**:
+```javascript
+const nodemailer = require('nodemailer');
+
+const transporter = nodemailer.createTransporter({
+  service: 'gmail',
+  auth: {
+    user: process.env.EMAIL_USER,
+    pass: process.env.EMAIL_PASSWORD
+  }
+});
+
+const sendEmail = async (to, subject, html) => {
+  const mailOptions = {
+    from: process.env.EMAIL_USER,
+    to,
+    subject,
+    html
+  };
+  
+  return await transporter.sendMail(mailOptions);
+};
+```
+
+### 2.3 MongoDB Atlas (선택사항)
+**용도**: 클라우드 데이터베이스
+**설정 방법**:
+1. [MongoDB Atlas](https://www.mongodb.com/atlas) 가입
+2. 클러스터 생성
+3. 데이터베이스 사용자 생성
+4. 네트워크 액세스 설정
+5. 연결 문자열 복사
+
+## 3. 단계별 구현 가이드
+
+### 3.1 1단계: 기본 서버 설정
+
+#### 3.1.1 서버 진입점 생성
+```javascript
+// server.js
+const express = require('express');
+const mongoose = require('mongoose');
+const cors = require('cors');
+const helmet = require('helmet');
+const compression = require('compression');
+const morgan = require('morgan');
+const rateLimit = require('express-rate-limit');
+require('dotenv').config();
+
+const app = express();
+
+// 보안 미들웨어
+app.use(helmet());
+app.use(compression());
+
+// CORS 설정
+app.use(cors({
+  origin: process.env.FRONTEND_URL || 'http://localhost:8080',
+  credentials: true
+}));
+
+// Rate limiting
+const limiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15분
+  max: 100 // 최대 100 요청
+});
+app.use(limiter);
+
+// 로깅
+app.use(morgan('combined'));
+
+// Body parsing
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+// 정적 파일 서빙
+app.use('/uploads', express.static('uploads'));
+
+// 데이터베이스 연결
+mongoose.connect(process.env.MONGODB_URI, {
+  useNewUrlParser: true,
+  useUnifiedTopology: true
+}).then(() => {
+  console.log('MongoDB 연결 성공');
+}).catch((error) => {
+  console.error('MongoDB 연결 실패:', error);
+});
+
+// 라우트
+app.use('/api/auth', require('./src/routes/auth'));
+app.use('/api/places', require('./src/routes/places'));
+app.use('/api/routes', require('./src/routes/routes'));
+app.use('/api/users', require('./src/routes/users'));
+app.use('/api/festivals', require('./src/routes/festivals'));
+
+// 에러 핸들링
+app.use((err, req, res, next) => {
+  console.error(err.stack);
+  res.status(500).json({
+    success: false,
+    message: '서버 오류가 발생했습니다.'
+  });
+});
+
+// 404 핸들링
+app.use('*', (req, res) => {
+  res.status(404).json({
+    success: false,
+    message: '요청한 리소스를 찾을 수 없습니다.'
+  });
+});
+
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => {
+  console.log(`서버가 포트 ${PORT}에서 실행 중입니다.`);
+});
+```
+
+#### 3.1.2 데이터베이스 연결 설정
+```javascript
+// src/config/database.js
+const mongoose = require('mongoose');
+
+const connectDB = async () => {
+  try {
+    const conn = await mongoose.connect(process.env.MONGODB_URI, {
+      useNewUrlParser: true,
+      useUnifiedTopology: true,
+    });
+
+    console.log(`MongoDB Connected: ${conn.connection.host}`);
+  } catch (error) {
+    console.error('Database connection error:', error);
+    process.exit(1);
+  }
+};
+
+module.exports = connectDB;
+```
+
+### 3.2 2단계: 인증 시스템 구현
+
+#### 3.2.1 JWT 설정
+```javascript
+// src/config/jwt.js
+const jwt = require('jsonwebtoken');
+
+const generateToken = (payload) => {
+  return jwt.sign(payload, process.env.JWT_SECRET, {
+    expiresIn: process.env.JWT_EXPIRES_IN
+  });
+};
+
+const verifyToken = (token) => {
+  return jwt.verify(token, process.env.JWT_SECRET);
+};
+
+module.exports = {
+  generateToken,
+  verifyToken
+};
+```
+
+#### 3.2.2 인증 미들웨어
+```javascript
+// src/middleware/auth.js
+const jwt = require('jsonwebtoken');
+const User = require('../models/User');
+
+const auth = async (req, res, next) => {
+  try {
+    const token = req.header('Authorization')?.replace('Bearer ', '');
+    
+    if (!token) {
+      return res.status(401).json({
+        success: false,
+        message: '인증 토큰이 필요합니다.'
+      });
+    }
+
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const user = await User.findById(decoded.id).select('-password');
+    
+    if (!user || !user.isActive) {
+      return res.status(401).json({
+        success: false,
+        message: '유효하지 않은 토큰입니다.'
+      });
+    }
+
+    req.user = user;
+    next();
+  } catch (error) {
+    res.status(401).json({
+      success: false,
+      message: '인증에 실패했습니다.'
+    });
+  }
+};
+
+module.exports = auth;
+```
+
+#### 3.2.3 인증 라우트
+```javascript
+// src/routes/auth.js
+const express = require('express');
+const { body } = require('express-validator');
+const { register, login, forgotPassword, resetPassword } = require('../controllers/authController');
+const { validationResult } = require('express-validator');
+
+const router = express.Router();
+
+// 유효성 검사 미들웨어
+const validateRequest = (req, res, next) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    return res.status(400).json({
+      success: false,
+      message: '입력 데이터를 확인해주세요.',
+      errors: errors.array()
+    });
+  }
+  next();
+};
+
+// 회원가입
+router.post('/register', [
+  body('email').isEmail().normalizeEmail(),
+  body('password').isLength({ min: 6 }),
+  body('nickname').isLength({ min: 2, max: 20 }),
+  body('region').notEmpty()
+], validateRequest, register);
+
+// 로그인
+router.post('/login', [
+  body('email').isEmail().normalizeEmail(),
+  body('password').notEmpty()
+], validateRequest, login);
+
+// 비밀번호 재설정 요청
+router.post('/forgot-password', [
+  body('email').isEmail().normalizeEmail()
+], validateRequest, forgotPassword);
+
+// 비밀번호 재설정
+router.post('/reset-password', [
+  body('token').notEmpty(),
+  body('password').isLength({ min: 6 })
+], validateRequest, resetPassword);
+
+module.exports = router;
+```
+
+### 3.3 3단계: 장소 API 구현
+
+#### 3.3.1 장소 라우트
+```javascript
+// src/routes/places.js
+const express = require('express');
+const { getHotPlaces, searchPlaces, getPlaceDetail, toggleFavorite, createReview } = require('../controllers/placeController');
+const auth = require('../middleware/auth');
+
+const router = express.Router();
+
+// 핫 플레이스 조회
+router.get('/hot', getHotPlaces);
+
+// 장소 검색
+router.get('/search', searchPlaces);
+
+// 장소 상세 조회
+router.get('/:id', getPlaceDetail);
+
+// 즐겨찾기 토글 (인증 필요)
+router.post('/:id/favorite', auth, toggleFavorite);
+
+// 리뷰 작성 (인증 필요)
+router.post('/:id/reviews', auth, createReview);
+
+module.exports = router;
+```
+
+#### 3.3.2 장소 컨트롤러
+```javascript
+// src/controllers/placeController.js
+const Place = require('../models/Place');
+const User = require('../models/User');
+const Review = require('../models/Review');
+
+// 핫 플레이스 조회
+const getHotPlaces = async (req, res) => {
+  try {
+    const { category = '맛집', limit = 10 } = req.query;
+    
+    const places = await Place.find({
+      category,
+      isHot: true,
+      isActive: true
+    })
+    .sort({ viewCount: -1 })
+    .limit(parseInt(limit))
+    .select('name category subCategory address region images tags rating viewCount');
+
+    res.json({
+      success: true,
+      data: { places }
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: '핫 플레이스 조회 실패'
+    });
+  }
+};
+
+// 장소 검색
+const searchPlaces = async (req, res) => {
+  try {
+    const {
+      category = '맛집',
+      region = '',
+      keyword = '',
+      page = 1,
+      limit = 20,
+      sort = 'latest'
+    } = req.query;
+
+    const query = {
+      category,
+      isActive: true
+    };
+
+    if (region) {
+      query.region = new RegExp(region, 'i');
+    }
+
+    if (keyword) {
+      query.$or = [
+        { name: new RegExp(keyword, 'i') },
+        { description: new RegExp(keyword, 'i') },
+        { tags: new RegExp(keyword, 'i') }
+      ];
+    }
+
+    const sortOptions = {
+      latest: { createdAt: -1 },
+      popular: { viewCount: -1 },
+      rating: { 'rating.average': -1 }
+    };
+
+    const skip = (parseInt(page) - 1) * parseInt(limit);
+    
+    const [places, totalCount] = await Promise.all([
+      Place.find(query)
+        .sort(sortOptions[sort] || sortOptions.latest)
+        .skip(skip)
+        .limit(parseInt(limit))
+        .select('name category subCategory address region images tags rating viewCount'),
+      Place.countDocuments(query)
+    ]);
+
+    const totalPages = Math.ceil(totalCount / parseInt(limit));
+
+    res.json({
+      success: true,
+      data: {
+        places,
+        pagination: {
+          currentPage: parseInt(page),
+          totalPages,
+          totalCount,
+          hasNext: parseInt(page) < totalPages,
+          hasPrev: parseInt(page) > 1
+        }
+      }
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: '장소 검색 실패'
+    });
+  }
+};
+
+// 장소 상세 조회
+const getPlaceDetail = async (req, res) => {
+  try {
+    const { id } = req.params;
+    
+    const place = await Place.findById(id).populate({
+      path: 'reviews',
+      populate: {
+        path: 'user',
+        select: 'nickname profileImage'
+      }
+    });
+
+    if (!place) {
+      return res.status(404).json({
+        success: false,
+        message: '장소를 찾을 수 없습니다.'
+      });
+    }
+
+    // 조회수 증가
+    place.viewCount += 1;
+    await place.save();
+
+    res.json({
+      success: true,
+      data: { place }
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: '장소 상세 조회 실패'
+    });
+  }
+};
+
+// 즐겨찾기 토글
+const toggleFavorite = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const userId = req.user._id;
+
+    const user = await User.findById(userId);
+    const placeIndex = user.favorites.indexOf(id);
+
+    let isFavorite;
+    if (placeIndex > -1) {
+      user.favorites.splice(placeIndex, 1);
+      isFavorite = false;
+    } else {
+      user.favorites.push(id);
+      isFavorite = true;
+    }
+
+    await user.save();
+
+    res.json({
+      success: true,
+      data: { isFavorite }
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: '즐겨찾기 토글 실패'
+    });
+  }
+};
+
+module.exports = {
+  getHotPlaces,
+  searchPlaces,
+  getPlaceDetail,
+  toggleFavorite,
+  createReview
+};
+```
+
+### 3.4 4단계: 루트 API 구현
+
+#### 3.4.1 루트 라우트
+```javascript
+// src/routes/routes.js
+const express = require('express');
+const { saveRoute, getUserRoutes, getRouteDetail, deleteRoute, shareRoute } = require('../controllers/routeController');
+const auth = require('../middleware/auth');
+
+const router = express.Router();
+
+// 루트 저장 (인증 필요)
+router.post('/', auth, saveRoute);
+
+// 사용자 루트 목록 (인증 필요)
+router.get('/user', auth, getUserRoutes);
+
+// 루트 상세 조회
+router.get('/:id', getRouteDetail);
+
+// 루트 삭제 (인증 필요)
+router.delete('/:id', auth, deleteRoute);
+
+// 루트 공유 (인증 필요)
+router.post('/:id/share', auth, shareRoute);
+
+module.exports = router;
+```
+
+### 3.5 5단계: 파일 업로드 구현
+
+#### 3.5.1 업로드 미들웨어
+```javascript
+// src/middleware/upload.js
+const multer = require('multer');
+const path = require('path');
+
+const storage = multer.diskStorage({
+  destination: (req, file, cb) => {
+    let uploadPath = 'uploads/';
+    
+    if (file.fieldname === 'profileImage') {
+      uploadPath += 'profiles/';
+    } else if (file.fieldname === 'placeImages') {
+      uploadPath += 'places/';
+    } else if (file.fieldname === 'routeImages') {
+      uploadPath += 'routes/';
+    }
+    
+    cb(null, uploadPath);
+  },
+  filename: (req, file, cb) => {
+    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
+    cb(null, file.fieldname + '-' + uniqueSuffix + path.extname(file.originalname));
+  }
+});
+
+const fileFilter = (req, file, cb) => {
+  if (file.mimetype.startsWith('image/')) {
+    cb(null, true);
+  } else {
+    cb(new Error('이미지 파일만 업로드 가능합니다.'), false);
+  }
+};
+
+const upload = multer({
+  storage: storage,
+  limits: {
+    fileSize: 5 * 1024 * 1024 // 5MB
+  },
+  fileFilter: fileFilter
+});
+
+module.exports = upload;
+```
+
+## 4. 프론트엔드 연동 설정
+
+### 4.1 프론트엔드 API 설정
+```javascript
+// petplenbook2/assets/js/api.js
+class ApiClient {
+  constructor(baseURL = '/api') {
+    this.baseURL = baseURL;
+  }
+
+  async request(endpoint, options = {}) {
+    const url = `${this.baseURL}${endpoint}`;
+    const token = localStorage.getItem('authToken');
+    
+    const defaultOptions = {
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token && { 'Authorization': `Bearer ${token}` })
+      }
+    };
+
+    const requestOptions = {
+      ...defaultOptions,
+      ...options,
+      headers: {
+        ...defaultOptions.headers,
+        ...options.headers
+      }
+    };
+
+    try {
+      const response = await fetch(url, requestOptions);
+      const result = await response.json();
+      
+      if (!response.ok) {
+        throw new Error(result.message || 'API 요청 실패');
+      }
+      
+      return result;
+    } catch (error) {
+      console.error('API request failed:', error);
+      throw error;
+    }
+  }
+
+  async get(endpoint, params = {}) {
+    const queryString = new URLSearchParams(params).toString();
+    const url = queryString ? `${endpoint}?${queryString}` : endpoint;
+    return this.request(url);
+  }
+
+  async post(endpoint, data) {
+    return this.request(endpoint, {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  }
+}
+
+// 전역 API 클라이언트
+const api = new ApiClient();
+```
+
+### 4.2 프론트엔드에서 API 호출
+```javascript
+// 메인 페이지 데이터 로드
+document.addEventListener('DOMContentLoaded', async () => {
+  try {
+    // 핫 플레이스 로드
+    const restaurantPlaces = await api.get('/places/hot', { category: '맛집', limit: 10 });
+    renderHotPlaces('tabs-panel1', restaurantPlaces.data.places);
+    
+    const activityPlaces = await api.get('/places/hot', { category: '관광지', limit: 10 });
+    renderHotPlaces('tabs-panel2', activityPlaces.data.places);
+    
+    const accommodationPlaces = await api.get('/places/hot', { category: '숙소', limit: 10 });
+    renderHotPlaces('tabs-panel3', accommodationPlaces.data.places);
+    
+    // 축제 정보 로드
+    const festivals = await api.get('/festivals/current', { limit: 10 });
+    renderFestivals(festivals.data.festivals);
+    
+    // 추천 플랜 로드
+    const recommendedPlans = await api.get('/routes/recommended', { limit: 3 });
+    renderRecommendedPlans(recommendedPlans.data.routes);
+    
+  } catch (error) {
+    console.error('데이터 로드 실패:', error);
+  }
+});
+```
+
+## 5. 배포 설정
+
+### 5.1 프로덕션 환경 변수
+```env
+# 프로덕션 .env
+NODE_ENV=production
+PORT=3000
+MONGODB_URI=mongodb+srv://username:password@cluster.mongodb.net/petplanbook
+JWT_SECRET=your_production_jwt_secret
+FRONTEND_URL=https://yourdomain.com
+```
+
+### 5.2 PM2 설정
+```json
+// ecosystem.config.js
+module.exports = {
+  apps: [{
+    name: 'petplanbook-backend',
+    script: 'server.js',
+    instances: 'max',
+    exec_mode: 'cluster',
+    env: {
+      NODE_ENV: 'development'
+    },
+    env_production: {
+      NODE_ENV: 'production'
+    }
+  }]
+};
+```
+
+### 5.3 Nginx 설정
+```nginx
+server {
+    listen 80;
+    server_name yourdomain.com;
+
+    location /api {
+        proxy_pass http://localhost:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection 'upgrade';
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_cache_bypass $http_upgrade;
+    }
+
+    location /uploads {
+        proxy_pass http://localhost:3000;
+    }
+}
+```
+
+## 6. 테스트 설정
+
+### 6.1 Jest 설정
+```javascript
+// jest.config.js
+module.exports = {
+  testEnvironment: 'node',
+  setupFilesAfterEnv: ['<rootDir>/tests/setup.js'],
+  testMatch: ['**/tests/**/*.test.js'],
+  collectCoverageFrom: [
+    'src/**/*.js',
+    '!src/config/**',
+    '!src/utils/**'
+  ]
+};
+```
+
+### 6.2 테스트 예시
+```javascript
+// tests/auth.test.js
+const request = require('supertest');
+const app = require('../server');
+
+describe('Auth API', () => {
+  test('POST /api/auth/register - 회원가입 성공', async () => {
+    const userData = {
+      email: 'test@example.com',
+      password: 'password123',
+      passwordConfirm: 'password123',
+      nickname: '테스트유저',
+      region: '서울특별시'
+    };
+
+    const response = await request(app)
+      .post('/api/auth/register')
+      .send(userData);
+
+    expect(response.status).toBe(201);
+    expect(response.body.success).toBe(true);
+    expect(response.body.data.user.email).toBe(userData.email);
+  });
+});
+```
+
+이 구현 가이드는 현재 프론트엔드에 완벽하게 맞는 백엔드를 단계별로 구현할 수 있도록 상세하게 작성되었습니다. 각 단계를 순서대로 따라하면 프론트엔드와 완벽하게 연동되는 백엔드를 구축할 수 있습니다.

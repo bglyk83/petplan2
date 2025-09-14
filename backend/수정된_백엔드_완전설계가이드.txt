@@ -1,0 +1,1153 @@
+# 펫 플랜 북 - 수정된 백엔드 완전 설계 가이드 (한국관광공사 API 연동)
+
+## 1. 프로젝트 개요
+
+### 1.1 주요 변경사항
+- **한국관광공사 API 연동**: 실제 반려동물 동반여행 데이터 활용
+- **카카오 맵 API 연동**: 지도 서비스 및 좌표 변환
+- **하이브리드 데이터 구조**: 외부 API + 자체 데이터베이스
+- **실시간 데이터 동기화**: 한국관광공사 API와 자체 DB 연동
+
+### 1.2 기술 스택 (수정)
+```json
+{
+  "runtime": "Node.js 18+",
+  "framework": "Express.js 4.18+",
+  "database": "MongoDB 6.0+",
+  "external_apis": {
+    "korean_tourism": "KorPetTourService",
+    "kakao_map": "Kakao Map API"
+  },
+  "authentication": "JWT + bcrypt",
+  "fileUpload": "Multer",
+  "validation": "Joi",
+  "cors": "cors",
+  "environment": "dotenv",
+  "caching": "Redis (선택사항)"
+}
+```
+
+## 2. API 키 설정
+
+### 2.1 환경 변수 (.env)
+```env
+# 서버 설정
+PORT=3000
+NODE_ENV=development
+
+# 데이터베이스
+MONGODB_URI=mongodb://localhost:27017/petplanbook
+
+# JWT
+JWT_SECRET=your_super_secret_jwt_key_here
+JWT_EXPIRES_IN=7d
+
+# 한국관광공사 API
+KOREAN_TOURISM_API_KEY=OGhPykVq1M7Odkit%2Bq%2BsxSNai5vOp%2B4ljpogiYJj0ZsZwjI8dm9S68aI72rNCFC9ax02VdynG1NxbmOAXArpAA%3D%3D
+KOREAN_TOURISM_BASE_URL=http://apis.data.go.kr/B551011/KorPetTourService
+
+# 카카오 맵 API
+KAKAO_MAP_API_KEY=706f2ef595d7fa1279baace1d65f8f18
+KAKAO_MAP_BASE_URL=https://dapi.kakao.com/v2
+
+# 이메일
+EMAIL_USER=your_email@gmail.com
+EMAIL_PASSWORD=your_app_password
+
+# CORS
+FRONTEND_URL=http://localhost:8080
+```
+
+## 3. 데이터베이스 설계 (수정)
+
+몽고디비: "mongodb+srv://musinsa:musinsa@cluster0.ed1m1eg.mongodb.net/musinsa?retryWrites=true&w=majority&appName=Cluster0"
+디비명: petplan_db
+
+
+### 3.1 Place 모델 (한국관광공사 API 연동)
+```javascript
+// models/Place.js
+const mongoose = require('mongoose');
+
+const placeSchema = new mongoose.Schema({
+  // 한국관광공사 API 데이터
+  contentId: {
+    type: String,
+    required: true,
+    unique: true // 한국관광공사 API의 contentId
+  },
+  contentTypeId: {
+    type: String,
+    required: true,
+    enum: ['12', '14', '15', '28', '32', '38', '39'] // 관광지, 문화시설, 행사/공연/축제, 레포츠, 숙박, 쇼핑, 음식점
+  },
+  title: {
+    type: String,
+    required: true
+  },
+  address: {
+    addr1: String, // 주소
+    addr2: String  // 상세주소
+  },
+  coordinates: {
+    mapx: Number, // GPS X좌표 (경도)
+    mapy: Number  // GPS Y좌표 (위도)
+  },
+  images: {
+    firstimage: String,   // 대표이미지(원본)
+    firstimage2: String   // 대표이미지(썸네일)
+  },
+  contact: {
+    tel: String,
+    homepage: String
+  },
+  category: {
+    cat1: String, // 대분류
+    cat2: String, // 중분류
+    cat3: String  // 소분류
+  },
+  area: {
+    areacode: String,     // 지역코드
+    sigungucode: String   // 시군구코드
+  },
+  
+  // 반려동물 동반여행 정보
+  petTour: {
+    acmpyTypeCd: String,        // 동반유형코드
+    acmpyPsblCpam: String,      // 동반가능동물
+    acmpyNeedMtr: String,       // 동반시 필요사항
+    etcAcmpyInfo: String,       // 기타 동반 정보
+    relaAcdntRiskMtr: String,   // 관련 사고 대비사항
+    relaPosesFclty: String,     // 관련 구비 시설
+    relaFrnshPrdlst: String,    // 관련 비치 품목
+    relaPurcPrdlst: String,     // 관련 구매 품목
+    relaRntlPrdlst: String      // 관련 렌탈 품목
+  },
+  
+  // 자체 데이터
+  customData: {
+    description: String,
+    tags: [String],
+    rating: {
+      average: { type: Number, default: 0, min: 0, max: 5 },
+      count: { type: Number, default: 0 }
+    },
+    viewCount: { type: Number, default: 0 },
+    isHot: { type: Boolean, default: false },
+    isActive: { type: Boolean, default: true }
+  },
+  
+  // 동기화 정보
+  syncInfo: {
+    lastSync: { type: Date, default: Date.now },
+    modifiedtime: String, // 한국관광공사 API의 수정일
+    createdtime: String   // 한국관광공사 API의 등록일
+  }
+}, {
+  timestamps: true
+});
+
+// 인덱스 설정
+placeSchema.index({ contentId: 1 });
+placeSchema.index({ contentTypeId: 1, 'area.areacode': 1 });
+placeSchema.index({ coordinates: '2dsphere' });
+placeSchema.index({ title: 'text', 'customData.description': 'text' });
+
+module.exports = mongoose.model('Place', placeSchema);
+```
+
+### 3.2 User 모델 (기존 유지)
+```javascript
+// models/User.js - 기존과 동일
+const mongoose = require('mongoose');
+const bcrypt = require('bcryptjs');
+
+const userSchema = new mongoose.Schema({
+  email: {
+    type: String,
+    required: true,
+    unique: true,
+    lowercase: true,
+    trim: true
+  },
+  password: {
+    type: String,
+    required: true,
+    minlength: 6
+  },
+  nickname: {
+    type: String,
+    required: true,
+    trim: true,
+    maxlength: 20
+  },
+  region: {
+    type: String,
+    required: true
+  },
+  pets: [{
+    type: { type: String, enum: ['강아지', '고양이'] },
+    name: String,
+    breed: String,
+    age: Number
+  }],
+  profileImage: { type: String, default: null },
+  favorites: [{
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Place'
+  }],
+  isActive: { type: Boolean, default: true },
+  lastLogin: { type: Date, default: Date.now }
+}, {
+  timestamps: true
+});
+
+// 비밀번호 해싱
+userSchema.pre('save', async function(next) {
+  if (!this.isModified('password')) return next();
+  this.password = await bcrypt.hash(this.password, 12);
+  next();
+});
+
+userSchema.methods.comparePassword = async function(candidatePassword) {
+  return await bcrypt.compare(candidatePassword, this.password);
+};
+
+module.exports = mongoose.model('User', userSchema);
+```
+
+## 4. 한국관광공사 API 서비스
+
+### 4.1 API 클라이언트
+```javascript
+// services/koreanTourismService.js
+const axios = require('axios');
+
+class KoreanTourismService {
+  constructor() {
+    this.baseURL = process.env.KOREAN_TOURISM_BASE_URL;
+    this.apiKey = process.env.KOREAN_TOURISM_API_KEY;
+  }
+
+  // 지역코드 조회
+  async getAreaCodes(areaCode = null) {
+    try {
+      const params = {
+        serviceKey: this.apiKey,
+        numOfRows: 100,
+        pageNo: 1,
+        MobileOS: 'ETC',
+        MobileApp: 'PetPlanBook',
+        _type: 'json'
+      };
+      
+      if (areaCode) params.areaCode = areaCode;
+      
+      const response = await axios.get(`${this.baseURL}/areaCode`, { params });
+      return response.data.response.body.items.item;
+    } catch (error) {
+      console.error('지역코드 조회 실패:', error);
+      throw error;
+    }
+  }
+
+  // 서비스 분류코드 조회
+  async getCategoryCodes(contentTypeId = null, cat1 = null, cat2 = null) {
+    try {
+      const params = {
+        serviceKey: this.apiKey,
+        numOfRows: 100,
+        pageNo: 1,
+        MobileOS: 'ETC',
+        MobileApp: 'PetPlanBook',
+        _type: 'json'
+      };
+      
+      if (contentTypeId) params.contentTypeId = contentTypeId;
+      if (cat1) params.cat1 = cat1;
+      if (cat2) params.cat2 = cat2;
+      
+      const response = await axios.get(`${this.baseURL}/categoryCode`, { params });
+      return response.data.response.body.items.item;
+    } catch (error) {
+      console.error('분류코드 조회 실패:', error);
+      throw error;
+    }
+  }
+
+  // 지역기반 관광정보 조회
+  async getAreaBasedList(options = {}) {
+    try {
+      const params = {
+        serviceKey: this.apiKey,
+        numOfRows: options.limit || 20,
+        pageNo: options.page || 1,
+        MobileOS: 'ETC',
+        MobileApp: 'PetPlanBook',
+        _type: 'json',
+        listYN: 'Y',
+        arrange: options.sort || 'C' // C=수정일순, A=제목순, D=생성일순
+      };
+      
+      if (options.contentTypeId) params.contentTypeId = options.contentTypeId;
+      if (options.areaCode) params.areaCode = options.areaCode;
+      if (options.sigunguCode) params.sigunguCode = options.sigunguCode;
+      if (options.cat1) params.cat1 = options.cat1;
+      if (options.cat2) params.cat2 = options.cat2;
+      if (options.cat3) params.cat3 = options.cat3;
+      
+      const response = await axios.get(`${this.baseURL}/areaBasedList`, { params });
+      return response.data.response.body;
+    } catch (error) {
+      console.error('지역기반 관광정보 조회 실패:', error);
+      throw error;
+    }
+  }
+
+  // 위치기반 관광정보 조회
+  async getLocationBasedList(options = {}) {
+    try {
+      const params = {
+        serviceKey: this.apiKey,
+        numOfRows: options.limit || 20,
+        pageNo: options.page || 1,
+        MobileOS: 'ETC',
+        MobileApp: 'PetPlanBook',
+        _type: 'json',
+        listYN: 'Y',
+        arrange: options.sort || 'E', // E=거리순
+        mapX: options.longitude,
+        mapY: options.latitude,
+        radius: options.radius || 1000
+      };
+      
+      if (options.contentTypeId) params.contentTypeId = options.contentTypeId;
+      
+      const response = await axios.get(`${this.baseURL}/locationBasedList`, { params });
+      return response.data.response.body;
+    } catch (error) {
+      console.error('위치기반 관광정보 조회 실패:', error);
+      throw error;
+    }
+  }
+
+  // 키워드 검색
+  async searchKeyword(options = {}) {
+    try {
+      const params = {
+        serviceKey: this.apiKey,
+        numOfRows: options.limit || 20,
+        pageNo: options.page || 1,
+        MobileOS: 'ETC',
+        MobileApp: 'PetPlanBook',
+        _type: 'json',
+        listYN: 'Y',
+        arrange: options.sort || 'C',
+        keyword: options.keyword
+      };
+      
+      if (options.contentTypeId) params.contentTypeId = options.contentTypeId;
+      if (options.areaCode) params.areaCode = options.areaCode;
+      if (options.sigunguCode) params.sigunguCode = options.sigunguCode;
+      
+      const response = await axios.get(`${this.baseURL}/searchKeyword`, { params });
+      return response.data.response.body;
+    } catch (error) {
+      console.error('키워드 검색 실패:', error);
+      throw error;
+    }
+  }
+
+  // 공통정보 조회
+  async getDetailCommon(contentId) {
+    try {
+      const params = {
+        serviceKey: this.apiKey,
+        MobileOS: 'ETC',
+        MobileApp: 'PetPlanBook',
+        _type: 'json',
+        contentId: contentId,
+        defaultYN: 'Y',
+        firstImageYN: 'Y',
+        areacodeYN: 'Y',
+        catcodeYN: 'Y',
+        addrinfoYN: 'Y',
+        mapinfoYN: 'Y',
+        overviewYN: 'Y'
+      };
+      
+      const response = await axios.get(`${this.baseURL}/detailCommon`, { params });
+      return response.data.response.body.items.item[0];
+    } catch (error) {
+      console.error('공통정보 조회 실패:', error);
+      throw error;
+    }
+  }
+
+  // 반려동물 동반여행 정보 조회
+  async getDetailPetTour(contentId) {
+    try {
+      const params = {
+        serviceKey: this.apiKey,
+        MobileOS: 'ETC',
+        MobileApp: 'PetPlanBook',
+        _type: 'json',
+        contentId: contentId
+      };
+      
+      const response = await axios.get(`${this.baseURL}/detailPetTour`, { params });
+      return response.data.response.body.items.item[0];
+    } catch (error) {
+      console.error('반려동물 동반여행 정보 조회 실패:', error);
+      throw error;
+    }
+  }
+
+  // 이미지 정보 조회
+  async getDetailImage(contentId) {
+    try {
+      const params = {
+        serviceKey: this.apiKey,
+        MobileOS: 'ETC',
+        MobileApp: 'PetPlanBook',
+        _type: 'json',
+        contentId: contentId,
+        imageYN: 'Y'
+      };
+      
+      const response = await axios.get(`${this.baseURL}/detailImage`, { params });
+      return response.data.response.body.items.item;
+    } catch (error) {
+      console.error('이미지 정보 조회 실패:', error);
+      throw error;
+    }
+  }
+}
+
+module.exports = new KoreanTourismService();
+```
+
+### 4.2 카카오 맵 API 서비스
+```javascript
+// services/kakaoMapService.js
+const axios = require('axios');
+
+class KakaoMapService {
+  constructor() {
+    this.baseURL = process.env.KAKAO_MAP_BASE_URL;
+    this.apiKey = process.env.KAKAO_MAP_API_KEY;
+  }
+
+  // 주소 검색
+  async searchAddress(query) {
+    try {
+      const response = await axios.get(`${this.baseURL}/local/search/address.json`, {
+        headers: {
+          'Authorization': `KakaoAK ${this.apiKey}`
+        },
+        params: {
+          query: query
+        }
+      });
+      return response.data.documents;
+    } catch (error) {
+      console.error('주소 검색 실패:', error);
+      throw error;
+    }
+  }
+
+  // 키워드 검색
+  async searchKeyword(query, options = {}) {
+    try {
+      const params = {
+        query: query,
+        ...options
+      };
+      
+      const response = await axios.get(`${this.baseURL}/local/search/keyword.json`, {
+        headers: {
+          'Authorization': `KakaoAK ${this.apiKey}`
+        },
+        params
+      });
+      return response.data.documents;
+    } catch (error) {
+      console.error('키워드 검색 실패:', error);
+      throw error;
+    }
+  }
+
+  // 좌표를 주소로 변환
+  async coordToAddress(longitude, latitude) {
+    try {
+      const response = await axios.get(`${this.baseURL}/local/geo/coord2address.json`, {
+        headers: {
+          'Authorization': `KakaoAK ${this.apiKey}`
+        },
+        params: {
+          x: longitude,
+          y: latitude
+        }
+      });
+      return response.data.documents;
+    } catch (error) {
+      console.error('좌표 변환 실패:', error);
+      throw error;
+    }
+  }
+}
+
+module.exports = new KakaoMapService();
+```
+
+## 5. 데이터 동기화 서비스
+
+### 5.1 동기화 스케줄러
+```javascript
+// services/syncService.js
+const Place = require('../models/Place');
+const koreanTourismService = require('./koreanTourismService');
+
+class SyncService {
+  // 전체 데이터 동기화
+  async syncAllPlaces() {
+    try {
+      console.log('전체 장소 데이터 동기화 시작...');
+      
+      const contentTypes = ['12', '14', '15', '28', '32', '38', '39'];
+      let totalSynced = 0;
+      
+      for (const contentTypeId of contentTypes) {
+        const synced = await this.syncPlacesByType(contentTypeId);
+        totalSynced += synced;
+        console.log(`${contentTypeId} 타입 동기화 완료: ${synced}개`);
+      }
+      
+      console.log(`전체 동기화 완료: ${totalSynced}개`);
+      return totalSynced;
+    } catch (error) {
+      console.error('전체 동기화 실패:', error);
+      throw error;
+    }
+  }
+
+  // 타입별 장소 동기화
+  async syncPlacesByType(contentTypeId, page = 1, limit = 100) {
+    try {
+      const response = await koreanTourismService.getAreaBasedList({
+        contentTypeId,
+        page,
+        limit
+      });
+      
+      if (!response.items || !response.items.item) {
+        return 0;
+      }
+      
+      const places = Array.isArray(response.items.item) 
+        ? response.items.item 
+        : [response.items.item];
+      
+      let syncedCount = 0;
+      
+      for (const placeData of places) {
+        try {
+          await this.syncPlace(placeData);
+          syncedCount++;
+        } catch (error) {
+          console.error(`장소 동기화 실패 (${placeData.contentid}):`, error);
+        }
+      }
+      
+      return syncedCount;
+    } catch (error) {
+      console.error('타입별 동기화 실패:', error);
+      throw error;
+    }
+  }
+
+  // 개별 장소 동기화
+  async syncPlace(placeData) {
+    try {
+      const existingPlace = await Place.findOne({ contentId: placeData.contentid });
+      
+      const placeUpdate = {
+        contentId: placeData.contentid,
+        contentTypeId: placeData.contenttypeid,
+        title: placeData.title,
+        address: {
+          addr1: placeData.addr1,
+          addr2: placeData.addr2
+        },
+        coordinates: {
+          mapx: parseFloat(placeData.mapx),
+          mapy: parseFloat(placeData.mapy)
+        },
+        images: {
+          firstimage: placeData.firstimage,
+          firstimage2: placeData.firstimage2
+        },
+        contact: {
+          tel: placeData.tel,
+          homepage: placeData.homepage
+        },
+        category: {
+          cat1: placeData.cat1,
+          cat2: placeData.cat2,
+          cat3: placeData.cat3
+        },
+        area: {
+          areacode: placeData.areacode,
+          sigungucode: placeData.sigungucode
+        },
+        syncInfo: {
+          lastSync: new Date(),
+          modifiedtime: placeData.modifiedtime,
+          createdtime: placeData.createdtime
+        }
+      };
+      
+      // 반려동물 동반여행 정보 추가
+      try {
+        const petTourData = await koreanTourismService.getDetailPetTour(placeData.contentid);
+        if (petTourData) {
+          placeUpdate.petTour = {
+            acmpyTypeCd: petTourData.acmpyTypeCd,
+            acmpyPsblCpam: petTourData.acmpyPsblCpam,
+            acmpyNeedMtr: petTourData.acmpyNeedMtr,
+            etcAcmpyInfo: petTourData.etcAcmpyInfo,
+            relaAcdntRiskMtr: petTourData.relaAcdntRiskMtr,
+            relaPosesFclty: petTourData.relaPosesFclty,
+            relaFrnshPrdlst: petTourData.relaFrnshPrdlst,
+            relaPurcPrdlst: petTourData.relaPurcPrdlst,
+            relaRntlPrdlst: petTourData.relaRntlPrdlst
+          };
+        }
+      } catch (error) {
+        console.error('반려동물 정보 조회 실패:', error);
+      }
+      
+      if (existingPlace) {
+        // 기존 데이터 업데이트
+        await Place.findOneAndUpdate(
+          { contentId: placeData.contentid },
+          placeUpdate,
+          { upsert: true, new: true }
+        );
+      } else {
+        // 새 데이터 생성
+        const newPlace = new Place(placeUpdate);
+        await newPlace.save();
+      }
+      
+    } catch (error) {
+      console.error('장소 동기화 실패:', error);
+      throw error;
+    }
+  }
+
+  // 증분 동기화 (수정된 데이터만)
+  async incrementalSync() {
+    try {
+      console.log('증분 동기화 시작...');
+      
+      // 최근 1일간 수정된 데이터 조회
+      const yesterday = new Date();
+      yesterday.setDate(yesterday.getDate() - 1);
+      const yesterdayStr = yesterday.toISOString().slice(0, 10).replace(/-/g, '');
+      
+      const contentTypes = ['12', '14', '15', '28', '32', '38', '39'];
+      let totalSynced = 0;
+      
+      for (const contentTypeId of contentTypes) {
+        try {
+          const response = await koreanTourismService.getAreaBasedList({
+            contentTypeId,
+            modifiedtime: yesterdayStr,
+            limit: 100
+          });
+          
+          if (response.items && response.items.item) {
+            const places = Array.isArray(response.items.item) 
+              ? response.items.item 
+              : [response.items.item];
+            
+            for (const placeData of places) {
+              await this.syncPlace(placeData);
+              totalSynced++;
+            }
+          }
+        } catch (error) {
+          console.error(`${contentTypeId} 타입 증분 동기화 실패:`, error);
+        }
+      }
+      
+      console.log(`증분 동기화 완료: ${totalSynced}개`);
+      return totalSynced;
+    } catch (error) {
+      console.error('증분 동기화 실패:', error);
+      throw error;
+    }
+  }
+}
+
+module.exports = new SyncService();
+```
+
+## 6. 수정된 API 컨트롤러
+
+### 6.1 장소 컨트롤러 (한국관광공사 API 연동)
+```javascript
+// controllers/placeController.js
+const Place = require('../models/Place');
+const koreanTourismService = require('../services/koreanTourismService');
+const kakaoMapService = require('../services/kakaoMapService');
+
+// 핫 플레이스 조회 (자체 DB에서)
+const getHotPlaces = async (req, res) => {
+  try {
+    const { category = '맛집', limit = 10 } = req.query;
+    
+    // 카테고리 매핑
+    const categoryMap = {
+      '맛집': '39',
+      '관광지': '12',
+      '숙소': '32',
+      '문화시설': '14',
+      '행사/공연/축제': '15',
+      '레포츠': '28',
+      '쇼핑': '38'
+    };
+    
+    const contentTypeId = categoryMap[category] || '39';
+    
+    const places = await Place.find({
+      contentTypeId,
+      'customData.isHot': true,
+      'customData.isActive': true
+    })
+    .sort({ 'customData.viewCount': -1 })
+    .limit(parseInt(limit))
+    .select('contentId title address images category area customData petTour');
+
+    res.json({
+      success: true,
+      data: { places }
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: '핫 플레이스 조회 실패'
+    });
+  }
+};
+
+// 장소 검색 (한국관광공사 API + 자체 DB)
+const searchPlaces = async (req, res) => {
+  try {
+    const {
+      category = '맛집',
+      region = '',
+      keyword = '',
+      page = 1,
+      limit = 20,
+      sort = 'latest'
+    } = req.query;
+
+    // 카테고리 매핑
+    const categoryMap = {
+      '맛집': '39',
+      '관광지': '12',
+      '숙소': '32',
+      '문화시설': '14',
+      '행사/공연/축제': '15',
+      '레포츠': '28',
+      '쇼핑': '38'
+    };
+    
+    const contentTypeId = categoryMap[category] || '39';
+    
+    let places = [];
+    let totalCount = 0;
+    
+    if (keyword) {
+      // 키워드 검색 - 한국관광공사 API 사용
+      const response = await koreanTourismService.searchKeyword({
+        keyword,
+        contentTypeId,
+        page: parseInt(page),
+        limit: parseInt(limit),
+        sort: sort === 'latest' ? 'C' : sort === 'popular' ? 'A' : 'C'
+      });
+      
+      if (response.items && response.items.item) {
+        places = Array.isArray(response.items.item) 
+          ? response.items.item 
+          : [response.items.item];
+        totalCount = response.totalCount;
+      }
+    } else {
+      // 지역 기반 검색 - 자체 DB 사용
+      const query = {
+        contentTypeId,
+        'customData.isActive': true
+      };
+      
+      if (region) {
+        query['area.areacode'] = region;
+      }
+      
+      const sortOptions = {
+        latest: { 'syncInfo.lastSync': -1 },
+        popular: { 'customData.viewCount': -1 },
+        rating: { 'customData.rating.average': -1 }
+      };
+      
+      const skip = (parseInt(page) - 1) * parseInt(limit);
+      
+      [places, totalCount] = await Promise.all([
+        Place.find(query)
+          .sort(sortOptions[sort] || sortOptions.latest)
+          .skip(skip)
+          .limit(parseInt(limit))
+          .select('contentId title address images category area customData petTour'),
+        Place.countDocuments(query)
+      ]);
+    }
+
+    const totalPages = Math.ceil(totalCount / parseInt(limit));
+
+    res.json({
+      success: true,
+      data: {
+        places,
+        pagination: {
+          currentPage: parseInt(page),
+          totalPages,
+          totalCount,
+          hasNext: parseInt(page) < totalPages,
+          hasPrev: parseInt(page) > 1
+        }
+      }
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: '장소 검색 실패'
+    });
+  }
+};
+
+// 장소 상세 조회 (한국관광공사 API + 자체 DB)
+const getPlaceDetail = async (req, res) => {
+  try {
+    const { id } = req.params;
+    
+    // 자체 DB에서 먼저 조회
+    let place = await Place.findOne({ contentId: id });
+    
+    if (!place) {
+      // 자체 DB에 없으면 한국관광공사 API에서 조회
+      try {
+        const [commonData, petTourData, imageData] = await Promise.all([
+          koreanTourismService.getDetailCommon(id),
+          koreanTourismService.getDetailPetTour(id),
+          koreanTourismService.getDetailImage(id)
+        ]);
+        
+        if (commonData) {
+          // 새 장소 데이터 생성
+          place = new Place({
+            contentId: id,
+            contentTypeId: commonData.contenttypeid,
+            title: commonData.title,
+            address: {
+              addr1: commonData.addr1,
+              addr2: commonData.addr2
+            },
+            coordinates: {
+              mapx: parseFloat(commonData.mapx),
+              mapy: parseFloat(commonData.mapy)
+            },
+            images: {
+              firstimage: commonData.firstimage,
+              firstimage2: commonData.firstimage2
+            },
+            contact: {
+              tel: commonData.tel,
+              homepage: commonData.homepage
+            },
+            category: {
+              cat1: commonData.cat1,
+              cat2: commonData.cat2,
+              cat3: commonData.cat3
+            },
+            area: {
+              areacode: commonData.areacode,
+              sigungucode: commonData.sigungucode
+            },
+            petTour: petTourData ? {
+              acmpyTypeCd: petTourData.acmpyTypeCd,
+              acmpyPsblCpam: petTourData.acmpyPsblCpam,
+              acmpyNeedMtr: petTourData.acmpyNeedMtr,
+              etcAcmpyInfo: petTourData.etcAcmpyInfo,
+              relaAcdntRiskMtr: petTourData.relaAcdntRiskMtr,
+              relaPosesFclty: petTourData.relaPosesFclty,
+              relaFrnshPrdlst: petTourData.relaFrnshPrdlst,
+              relaPurcPrdlst: petTourData.relaPurcPrdlst,
+              relaRntlPrdlst: petTourData.relaRntlPrdlst
+            } : {},
+            customData: {
+              description: commonData.overview || '',
+              tags: [],
+              rating: { average: 0, count: 0 },
+              viewCount: 0,
+              isHot: false,
+              isActive: true
+            },
+            syncInfo: {
+              lastSync: new Date(),
+              modifiedtime: commonData.modifiedtime,
+              createdtime: commonData.createdtime
+            }
+          });
+          
+          await place.save();
+        }
+      } catch (apiError) {
+        console.error('API 조회 실패:', apiError);
+        return res.status(404).json({
+          success: false,
+          message: '장소를 찾을 수 없습니다.'
+        });
+      }
+    }
+    
+    if (!place) {
+      return res.status(404).json({
+        success: false,
+        message: '장소를 찾을 수 없습니다.'
+      });
+    }
+
+    // 조회수 증가
+    place.customData.viewCount += 1;
+    await place.save();
+
+    res.json({
+      success: true,
+      data: { place }
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: '장소 상세 조회 실패'
+    });
+  }
+};
+
+// 위치 기반 검색
+const searchNearbyPlaces = async (req, res) => {
+  try {
+    const { longitude, latitude, radius = 1000, category = '맛집' } = req.query;
+    
+    if (!longitude || !latitude) {
+      return res.status(400).json({
+        success: false,
+        message: '경도와 위도가 필요합니다.'
+      });
+    }
+    
+    const categoryMap = {
+      '맛집': '39',
+      '관광지': '12',
+      '숙소': '32',
+      '문화시설': '14',
+      '행사/공연/축제': '15',
+      '레포츠': '28',
+      '쇼핑': '38'
+    };
+    
+    const contentTypeId = categoryMap[category] || '39';
+    
+    const response = await koreanTourismService.getLocationBasedList({
+      longitude: parseFloat(longitude),
+      latitude: parseFloat(latitude),
+      radius: parseInt(radius),
+      contentTypeId,
+      limit: 20
+    });
+    
+    const places = response.items && response.items.item 
+      ? (Array.isArray(response.items.item) ? response.items.item : [response.items.item])
+      : [];
+
+    res.json({
+      success: true,
+      data: { places }
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: '주변 장소 검색 실패'
+    });
+  }
+};
+
+module.exports = {
+  getHotPlaces,
+  searchPlaces,
+  getPlaceDetail,
+  searchNearbyPlaces
+};
+```
+
+## 7. 스케줄러 설정
+
+### 7.1 데이터 동기화 스케줄러
+```javascript
+// utils/scheduler.js
+const cron = require('node-cron');
+const syncService = require('../services/syncService');
+
+// 매일 새벽 2시에 증분 동기화
+cron.schedule('0 2 * * *', async () => {
+  console.log('일일 증분 동기화 시작...');
+  try {
+    await syncService.incrementalSync();
+    console.log('일일 증분 동기화 완료');
+  } catch (error) {
+    console.error('일일 증분 동기화 실패:', error);
+  }
+});
+
+// 매주 일요일 새벽 3시에 전체 동기화
+cron.schedule('0 3 * * 0', async () => {
+  console.log('주간 전체 동기화 시작...');
+  try {
+    await syncService.syncAllPlaces();
+    console.log('주간 전체 동기화 완료');
+  } catch (error) {
+    console.error('주간 전체 동기화 실패:', error);
+  }
+});
+
+module.exports = { cron };
+```
+
+## 8. 수정된 서버 설정
+
+### 8.1 package.json (추가 의존성)
+```json
+{
+  "dependencies": {
+    "express": "^4.18.2",
+    "mongoose": "^7.5.0",
+    "bcryptjs": "^2.4.3",
+    "jsonwebtoken": "^9.0.2",
+    "multer": "^1.4.5-lts.1",
+    "cors": "^2.8.5",
+    "dotenv": "^16.3.1",
+    "joi": "^17.9.2",
+    "express-validator": "^7.0.1",
+    "nodemailer": "^6.9.4",
+    "helmet": "^7.0.0",
+    "express-rate-limit": "^6.10.0",
+    "compression": "^1.7.4",
+    "morgan": "^1.10.0",
+    "axios": "^1.5.0",
+    "node-cron": "^3.0.2"
+  }
+}
+```
+
+### 8.2 서버 진입점 (수정)
+```javascript
+// server.js
+const express = require('express');
+const mongoose = require('mongoose');
+const cors = require('cors');
+const helmet = require('helmet');
+const compression = require('compression');
+const morgan = require('morgan');
+const rateLimit = require('express-rate-limit');
+require('dotenv').config();
+
+// 스케줄러 시작
+require('./src/utils/scheduler');
+
+const app = express();
+
+// 보안 미들웨어
+app.use(helmet());
+app.use(compression());
+
+// CORS 설정
+app.use(cors({
+  origin: process.env.FRONTEND_URL || 'http://localhost:8080',
+  credentials: true
+}));
+
+// Rate limiting
+const limiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15분
+  max: 100 // 최대 100 요청
+});
+app.use(limiter);
+
+// 로깅
+app.use(morgan('combined'));
+
+// Body parsing
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+// 정적 파일 서빙
+app.use('/uploads', express.static('uploads'));
+
+// 데이터베이스 연결
+mongoose.connect(process.env.MONGODB_URI, {
+  useNewUrlParser: true,
+  useUnifiedTopology: true
+}).then(() => {
+  console.log('MongoDB 연결 성공');
+}).catch((error) => {
+  console.error('MongoDB 연결 실패:', error);
+});
+
+// 라우트
+app.use('/api/auth', require('./src/routes/auth'));
+app.use('/api/places', require('./src/routes/places'));
+app.use('/api/routes', require('./src/routes/routes'));
+app.use('/api/users', require('./src/routes/users'));
+app.use('/api/festivals', require('./src/routes/festivals'));
+
+// 동기화 API (관리자용)
+app.use('/api/admin', require('./src/routes/admin'));
+
+// 에러 핸들링
+app.use((err, req, res, next) => {
+  console.error(err.stack);
+  res.status(500).json({
+    success: false,
+    message: '서버 오류가 발생했습니다.'
+  });
+});
+
+// 404 핸들링
+app.use('*', (req, res) => {
+  res.status(404).json({
+    success: false,
+    message: '요청한 리소스를 찾을 수 없습니다.'
+  });
+});
+
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => {
+  console.log(`서버가 포트 ${PORT}에서 실행 중입니다.`);
+  console.log(`한국관광공사 API 연동 활성화`);
+  console.log(`카카오 맵 API 연동 활성화`);
+});
+```
+
+이 수정된 설계는 한국관광공사 API와 카카오 맵 API를 실제로 활용하여 반려동물 동반여행에 특화된 서비스를 제공합니다. 자체 데이터베이스와 외부 API를 효율적으로 연동하여 최신 정보를 제공하면서도 성능을 최적화했습니다.
