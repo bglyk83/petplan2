@@ -1,5 +1,5 @@
 {
-  "name": "petplenbook2-frontend",
+  "name": "petplanbook2-frontend",
   "version": "1.0.0",
   "description": "반려동물 동반 여행 플랫폼 - 프론트엔드",
   "main": "index.html",
@@ -9,7 +9,8 @@
     "build": "echo 'Static site - no build process needed'",
     "serve": "python -m http.server 8080",
     "lint": "echo 'No linting configured'",
-    "test": "echo 'No tests configured'"
+    "test": "echo 'No tests configured'",
+    "deploy": "aws s3 sync . s3://petplan-frontend-bucket --delete"
   },
   "keywords": [
     "pet",
@@ -32,9 +33,9 @@
   },
   "repository": {
     "type": "git",
-    "url": "."
+    "url": "https://github.com/bglyk83/petplan2.git"
   },
-  "homepage": ".",
+  "homepage": "https://petplan-frontend.s3-website.ap-northeast-2.amazonaws.com",
   "browserslist": [
     "> 1%",
     "last 2 versions",

@@ -1,0 +1,54 @@
+{
+  "name": "petplan2",
+  "version": "1.0.0",
+  "description": "반려동물 동반 여행 플랫폼 - 풀스택 애플리케이션",
+  "main": "index.js",
+  "scripts": {
+    "start": "concurrently \"npm run start:backend\" \"npm run start:frontend\"",
+    "start:backend": "cd backend && npm start",
+    "start:frontend": "cd petplanbook2 && npm start",
+    "dev": "concurrently \"npm run dev:backend\" \"npm run dev:frontend\"",
+    "dev:backend": "cd backend && npm run dev",
+    "dev:frontend": "cd petplanbook2 && npm run dev",
+    "install:all": "npm install && cd backend && npm install && cd ../petplanbook2 && npm install",
+    "build": "echo 'Full-stack application - no build process needed'",
+    "deploy:backend": "cd backend && npm run pm2:start",
+    "deploy:frontend": "cd petplanbook2 && npm run deploy",
+    "test": "echo 'No tests configured'",
+    "lint": "echo 'No linting configured'"
+  },
+  "keywords": [
+    "pet",
+    "travel",
+    "fullstack",
+    "nodejs",
+    "express",
+    "mongodb",
+    "korean-tourism",
+    "kakao-map"
+  ],
+  "author": "PetPlan Team",
+  "license": "MIT",
+  "devDependencies": {
+    "concurrently": "^8.2.2"
+  },
+  "dependencies": {},
+  "engines": {
+    "node": ">=14.0.0",
+    "npm": ">=6.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bglyk83/petplan2.git"
+  },
+  "homepage": "https://github.com/bglyk83/petplan2#readme",
+  "workspaces": [
+    "backend",
+    "petplanbook2"
+  ],
+  "browserslist": [
+    "> 1%",
+    "last 2 versions",
+    "not dead"
+  ]
+}
