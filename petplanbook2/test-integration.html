@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>API 통합 테스트</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; }
+        .test-section { margin: 20px 0; padding: 15px; border: 1px solid #ddd; border-radius: 5px; }
+        .success { color: green; }
+        .error { color: red; }
+        .loading { color: blue; }
+        button { padding: 10px 15px; margin: 5px; background: #007bff; color: white; border: none; border-radius: 3px; cursor: pointer; }
+        button:hover { background: #0056b3; }
+        pre { background: #f5f5f5; padding: 10px; border-radius: 3px; overflow-x: auto; }
+    </style>
+</head>
+<body>
+    <h1>🚀 펫 플랜 북 API 통합 테스트</h1>
+    
+    <div class="test-section">
+        <h2>1. 핫 플레이스 조회 테스트</h2>
+        <button onclick="testHotPlaces()">테스트 실행</button>
+        <div id="hotPlacesResult"></div>
+    </div>
+
+    <div class="test-section">
+        <h2>2. 장소 검색 테스트</h2>
+        <button onclick="testPlaceSearch()">테스트 실행</button>
+        <div id="placeSearchResult"></div>
+    </div>
+
+    <div class="test-section">
+        <h2>3. 축제 정보 조회 테스트</h2>
+        <button onclick="testFestivals()">테스트 실행</button>
+        <div id="festivalsResult"></div>
+    </div>
+
+    <div class="test-section">
+        <h2>4. 추천 루트 조회 테스트</h2>
+        <button onclick="testRoutes()">테스트 실행</button>
+        <div id="routesResult"></div>
+    </div>
+
+    <div class="test-section">
+        <h2>5. 전체 테스트</h2>
+        <button onclick="runAllTests()">모든 테스트 실행</button>
+        <div id="allTestsResult"></div>
+    </div>
+
+    <script src="/assets/js/api.js"></script>
+    <script>
+        const api = new ApiClient();
+
+        async function testHotPlaces() {
+            const resultDiv = document.getElementById('hotPlacesResult');
+            resultDiv.innerHTML = '<div class="loading">테스트 중...</div>';
+            
+            try {
+                const response = await api.get('/places/hot', { category: '맛집', limit: 5 });
+                resultDiv.innerHTML = `
+                    <div class="success">✅ 성공!</div>
+                    <pre>${JSON.stringify(response, null, 2)}</pre>
+                `;
+            } catch (error) {
+                resultDiv.innerHTML = `
+                    <div class="error">❌ 실패: ${error.message}</div>
+                    <pre>${error.stack}</pre>
+                `;
+            }
+        }
+
+        async function testPlaceSearch() {
+            const resultDiv = document.getElementById('placeSearchResult');
+            resultDiv.innerHTML = '<div class="loading">테스트 중...</div>';
+            
+            try {
+                const response = await api.get('/places/search', { keyword: '강아지', limit: 5 });
+                resultDiv.innerHTML = `
+                    <div class="success">✅ 성공!</div>
+                    <pre>${JSON.stringify(response, null, 2)}</pre>
+                `;
+            } catch (error) {
+                resultDiv.innerHTML = `
+                    <div class="error">❌ 실패: ${error.message}</div>
+                    <pre>${error.stack}</pre>
+                `;
+            }
+        }
+
+        async function testFestivals() {
+            const resultDiv = document.getElementById('festivalsResult');
+            resultDiv.innerHTML = '<div class="loading">테스트 중...</div>';
+            
+            try {
+                const response = await api.get('/festivals/current', { limit: 5 });
+                resultDiv.innerHTML = `
+                    <div class="success">✅ 성공!</div>
+                    <pre>${JSON.stringify(response, null, 2)}</pre>
+                `;
+            } catch (error) {
+                resultDiv.innerHTML = `
+                    <div class="error">❌ 실패: ${error.message}</div>
+                    <pre>${error.stack}</pre>
+                `;
+            }
+        }
+
+        async function testRoutes() {
+            const resultDiv = document.getElementById('routesResult');
+            resultDiv.innerHTML = '<div class="loading">테스트 중...</div>';
+            
+            try {
+                const response = await api.get('/routes/recommended', { limit: 3 });
+                resultDiv.innerHTML = `
+                    <div class="success">✅ 성공!</div>
+                    <pre>${JSON.stringify(response, null, 2)}</pre>
+                `;
+            } catch (error) {
+                resultDiv.innerHTML = `
+                    <div class="error">❌ 실패: ${error.message}</div>
+                    <pre>${error.stack}</pre>
+                `;
+            }
+        }
+
+        async function runAllTests() {
+            const resultDiv = document.getElementById('allTestsResult');
+            resultDiv.innerHTML = '<div class="loading">모든 테스트 실행 중...</div>';
+            
+            const tests = [
+                { name: '핫 플레이스', fn: () => api.get('/places/hot', { category: '맛집', limit: 5 }) },
+                { name: '장소 검색', fn: () => api.get('/places/search', { keyword: '강아지', limit: 5 }) },
+                { name: '축제 정보', fn: () => api.get('/festivals/current', { limit: 5 }) },
+                { name: '추천 루트', fn: () => api.get('/routes/recommended', { limit: 3 }) }
+            ];
+
+            let results = [];
+            
+            for (const test of tests) {
+                try {
+                    const response = await test.fn();
+                    results.push(`✅ ${test.name}: 성공`);
+                } catch (error) {
+                    results.push(`❌ ${test.name}: 실패 - ${error.message}`);
+                }
+            }
+
+            resultDiv.innerHTML = `
+                <div class="success">🎉 테스트 완료!</div>
+                <pre>${results.join('\n')}</pre>
+            `;
+        }
+    </script>
+</body>
+</html>
